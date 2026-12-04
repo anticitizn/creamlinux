@@ -108,9 +108,28 @@ public:
 
 	// check if game is a timed trial with limited playtime
 	virtual bool BIsTimedTrial( uint32* punSecondsAllowed, uint32* punSecondsPlayed ) = 0; 
+
+	//STEAMAPPS_INTERFACE_VERSION009 new methods
+
+	// not forwarded for dlcs we only unlock, steam might use this for per-dlc achievements
+    // and reporting an unowned dlc as played could get the account flagged
+	virtual bool SetDlcContext( AppId_t nAppID ) = 0;
+
+	// returns total number of known app branches (including default "public" branch)
+	virtual int GetNumBetas( int *pnAvailable, int *pnPrivate ) = 0;
+
+	// returns details for beta branch by index, of range [0, GetNumBetas()), index 0 is probably the default branch
+	virtual bool GetBetaInfo( int iBetaIndex, uint32 *punFlags, uint32 *punBuildID, char *pchBetaName, int cchBetaName, char *pchDescription, int cchDescription, uint32 *punTimestampUpdated ) = 0;
+
+	// select this beta branch as active, might need game restart
+	virtual bool SetActiveBeta( const char *pchBetaName ) = 0;
+
+	// report the current performance setting (EGamePerformanceSetting) and render resolution to Steam. Relevant for steamdeck?
+	virtual void SetGamePerformanceSetting( int eSetting ) = 0;
+	virtual void SetGameRenderResolution( uint32 unWidth, uint32 unHeight ) = 0;
 };
 
-#define STEAMAPPS_INTERFACE_VERSION "STEAMAPPS_INTERFACE_VERSION008"
+#define STEAMAPPS_INTERFACE_VERSION "STEAMAPPS_INTERFACE_VERSION009"
 
 // Global interface accessor
 //CREAM_COMMENTED inline ISteamApps *SteamApps();
