@@ -61,6 +61,19 @@ public:
             return false;
         }
     }
+    bool SetDlcContext(AppId_t appID) {
+        spdlog::info("ISteamApps->SetDlcContext called");
+        auto reslt = std::find_if(
+            std::begin(dlcs),
+            std::end(dlcs),
+            [&] (const tuple<int, string> a) { return std::get<0>(a) == appID; }) != std::end(dlcs);
+        if (reslt && !real_steamApps->BIsSubscribedApp(appID) && !real_steamApps->BIsDlcInstalled(appID)) {
+            spdlog::info("SetDlcContext replaced with 0 for unlocked {}", appID);
+            return real_steamApps->SetDlcContext(0);
+        } else {
+            return real_steamApps->SetDlcContext(appID);
+        }
+    }
     bool BGetDLCDataByIndex(int iDLC, AppId_t* pAppID, bool* pbAvailable, char* pchName, int cchNameBufferSize) {
         spdlog::info("ISteamApps->BGetDLCDataByIndex called");
         if ((size_t)iDLC >= dlcs.size()) {
@@ -128,6 +141,11 @@ public:
     SteamAPICall_t GetFileDetails(const char* pszFileName) { return real_steamApps->GetFileDetails(pszFileName); }
     int GetLaunchCommandLine(char* pszCommandLine, int cubCommandLine) { return real_steamApps->GetLaunchCommandLine(pszCommandLine, cubCommandLine); }
 	virtual bool BIsTimedTrial( uint32* punSecondsAllowed, uint32* punSecondsPlayed ) { return real_steamApps->BIsTimedTrial(punSecondsAllowed, punSecondsPlayed); } 
+    int GetNumBetas(int* pnAvailable, int* pnPrivate) { return real_steamApps->GetNumBetas(pnAvailable, pnPrivate); }
+    bool GetBetaInfo(int iBetaIndex, uint32* punFlags, uint32* punBuildID, char* pchBetaName, int cchBetaName, char* pchDescription, int cchDescription, uint32* punTimestampUpdated) { return real_steamApps->GetBetaInfo(iBetaIndex, punFlags, punBuildID, pchBetaName, cchBetaName, pchDescription, cchDescription, punTimestampUpdated); }
+    bool SetActiveBeta(const char* pchBetaName) { return real_steamApps->SetActiveBeta(pchBetaName); }
+    void SetGamePerformanceSetting(int eSetting) { real_steamApps->SetGamePerformanceSetting(eSetting); }
+    void SetGameRenderResolution(uint32 unWidth, uint32 unHeight) { real_steamApps->SetGameRenderResolution(unWidth, unHeight); }
     ISteamApps* real_steamApps;
 };
 
@@ -250,8 +268,11 @@ public:
 };
 static std::shared_ptr<Hookey_SteamApps_Class> steamapps_instance;
 
-ISteamApps* Hookey_SteamApps(ISteamApps* real_steamApps) {
+ISteamApps* Hookey_SteamApps(ISteamApps* real_steamApps, bool is_v009 = false) {
     if (steamapps_instance != NULL) {
+        if (is_v009 && real_steamApps != NULL) {
+            steamapps_instance->real_steamApps = real_steamApps;
+        }
         ISteamApps* ptraccess = steamapps_instance.get();
         auto debg = ptraccess->GetDLCCount();
         return steamapps_instance.get();
@@ -259,7 +280,7 @@ ISteamApps* Hookey_SteamApps(ISteamApps* real_steamApps) {
         Hookey_SteamApps_Class nhooky;
         nhooky.real_steamApps = real_steamApps;
         steamapps_instance = std::make_shared<Hookey_SteamApps_Class>(nhooky);
-        return Hookey_SteamApps(real_steamApps);
+        return Hookey_SteamApps(real_steamApps, is_v009);
     }
 }
 
@@ -329,7 +350,7 @@ public:
     }
 	ISteamApps *GetISteamApps( HSteamUser hSteamUser, HSteamPipe hSteamPipe, const char *pchVersion ) {
         spdlog::info("ISteamClient->GetISteamApps {0} called (hooked)", pchVersion);
-         return Hookey_SteamApps(real_steamClient->GetISteamApps(hSteamUser, hSteamPipe, pchVersion));
+         return Hookey_SteamApps(real_steamClient->GetISteamApps(hSteamUser, hSteamPipe, pchVersion), strstr(pchVersion, "STEAMAPPS_INTERFACE_VERSION009") == pchVersion);
         //return real_steamClient->GetISteamApps(hSteamUser, hSteamPipe, pchVersion);
     }
 	ISteamNetworking *GetISteamNetworking( HSteamUser hSteamUser, HSteamPipe hSteamPipe, const char *pchVersion ) {
@@ -428,6 +449,9 @@ ISteamClient* Hookey_SteamClient(ISteamClient* real_steamClient) {
 }
 
 #define STEAMAPPS_INTERFACE_VERSION_N008 "STEAMAPPS_INTERFACE_VERSION008"
+#define STEAMAPPS_INTERFACE_VERSION_N009 "STEAMAPPS_INTERFACE_VERSION009"
+
+#define STEAMERRMSG_SIZE 1024 // sizeof(SteamErrMsg)
 
 #define STEAMUSER_INTERFACE_VERSION_020 "SteamUser020"
 #define STEAMUSER_INTERFACE_VERSION_021 "SteamUser021"
@@ -479,6 +503,12 @@ extern "C" void* S_CALLTYPE SteamInternal_FindOrCreateUserInterface(HSteamUser h
         spdlog::info("SteamInternal_FindOrCreateUserInterface hooked ISteamApps");
         return Hookey_SteamApps(val);
     }
+    if (strstr(pszVersion, STEAMAPPS_INTERFACE_VERSION_N009) == pszVersion) {
+        ISteamApps* val = (ISteamApps*)real(hSteamUser, pszVersion);
+        if (val == NULL) return NULL;
+        spdlog::info("SteamInternal_FindOrCreateUserInterface hooked ISteamApps (v009)");
+        return Hookey_SteamApps(val, true);
+    }
 
     // Steamuser interface call is hooked here
     if (strstr(pszVersion, STEAMUSER_INTERFACE_VERSION) == pszVersion) {
@@ -506,6 +536,12 @@ extern "C" void* S_CALLTYPE SteamInternal_CreateInterface(const char *pszVersion
         ISteamApps* val = (ISteamApps*)real(pszVersion);
         spdlog::info("SteamInternal_CreateInterface hooked ISteamApps");
         return Hookey_SteamApps(val);
+    }
+    if (strstr(pszVersion, STEAMAPPS_INTERFACE_VERSION_N009) == pszVersion) {
+        ISteamApps* val = (ISteamApps*)real(pszVersion);
+        if (val == NULL) return NULL;
+        spdlog::info("SteamInternal_CreateInterface hooked ISteamApps (v009)");
+        return Hookey_SteamApps(val, true);
     }
 
     // Steamuser interface call is hooked here
@@ -636,6 +672,45 @@ extern "C" bool SteamAPI_Init()
     return retval;
 }
 
+// SteamAPI_Init replacement on new sdk
+// passed through if libsteam_api.so has it
+extern "C" int S_CALLTYPE SteamInternal_SteamAPI_Init(const char *pszInternalCheckInterfaceVersions, char *pOutErrMsg)
+{
+    ensure_realdlsym();
+    int (*real)(const char *, char *);
+    *(void**)(&real) = real_dlsym(RTLD_NEXT, "SteamInternal_SteamAPI_Init");
+    if (real != NULL) {
+        std::string creaminipath = "cream_api.ini";
+        auto env = std::getenv("CREAM_CONFIG_PATH");
+        if (env != NULL) {
+            creaminipath = env;
+        }
+        spdlog::info("Reading config from {}", creaminipath);
+        mINI::INIFile file(creaminipath);
+        file.read(ini);
+        for (pair<string,string> entry : ini["dlc"]) {
+            auto dlctuple = std::make_tuple(stoi(entry.first), entry.second);
+            dlcs.push_back(dlctuple);
+            spdlog::info("Added dlc with id: {0}, name: {1}", entry.first, entry.second);
+        }
+        spdlog::info("SteamInternal_SteamAPI_Init called, calling real SteamInternal_SteamAPI_Init");
+        return real(pszInternalCheckInterfaceVersions, pOutErrMsg);
+    }
+
+    dlerror(); // clear the failed lookup
+    spdlog::info("SteamInternal_SteamAPI_Init called, not exported by the loaded libsteam_api.so; forwarding to SteamAPI_Init");
+    bool ok = SteamAPI_Init();
+    if (pOutErrMsg != NULL) {
+        if (ok) {
+            pOutErrMsg[0] = '\0';
+        } else {
+            strncpy(pOutErrMsg, "creamlinux: SteamAPI_Init failed", STEAMERRMSG_SIZE - 1);
+            pOutErrMsg[STEAMERRMSG_SIZE - 1] = '\0';
+        }
+    }
+    return ok ? 0 /* k_ESteamAPIInitResult_OK */ : 1 /* k_ESteamAPIInitResult_FailedGeneric */;
+}
+
 struct SContextInitData { 
     void (*pFn)(void* ctx); 
     uintptr_t counter; 
@@ -661,6 +736,10 @@ extern "C" void *dlsym(void *handle, const char *name)
         // filelog->info("returning custom impl for {0}", name);
         // filelog->info("custom: {0}, real: {1}", (void *)SteamAPI_Init, real_dlsym(RTLD_NEXT, "SteamAPI_Init"));
         return (void *)SteamAPI_Init;
+    }
+    if (!strcmp(name, "SteamInternal_SteamAPI_Init") && handle != RTLD_NEXT) {
+        spdlog::info("returning custom impl for {0}", name);
+        return (void *)SteamInternal_SteamAPI_Init;
     }
     if (!strcmp(name, "SteamInternal_CreateInterface") && handle != RTLD_NEXT) {
         spdlog::info("returning custom impl for {0}", name);
